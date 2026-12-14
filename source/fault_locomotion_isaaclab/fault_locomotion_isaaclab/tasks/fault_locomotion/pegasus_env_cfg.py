@@ -8,11 +8,6 @@ from isaaclab.managers import SceneEntityCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, RayCasterCfg, MultiMeshRayCasterCameraCfg, TiledCameraCfg, patterns
 from isaaclab.sim import SimulationCfg
-from isaaclab.envs import ViewerCfg
-from isaaclab.terrains import TerrainImporterCfg
-from isaaclab.sensors import ImuCfg
-from isaaclab.utils.configclass import configclass
-from isaaclab.utils.noise import GaussianNoiseCfg, NoiseModelWithAdditiveBiasCfg
 from isaaclab_tasks.utils import PresetCfg
 
 from isaaclab_newton.physics import (
@@ -25,8 +20,15 @@ from isaaclab_newton.physics import (
 from isaaclab_ov.physics import OvPhysxCfg
 from isaaclab_physx.physics import PhysxCfg
 from isaaclab.physics import PhysxAutoCfg
+from isaaclab.envs import ViewerCfg
+from isaaclab.terrains import TerrainImporterCfg
+import isaaclab.terrains as terrain_gen
+from isaaclab.terrains.terrain_generator_cfg import TerrainGeneratorCfg
+from isaaclab.sensors import ImuCfg
+from isaaclab.utils.configclass import configclass
+from isaaclab.utils.noise import GaussianNoiseCfg, NoiseModelWithAdditiveBiasCfg
 
-from fault_locomotion_isaaclab.assets.pegasus_asset import PEGASUS_CFG 
+from fault_locomotion_isaaclab.assets.pegasus_asset import PEGASUS_CFG
 from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG
 
 import fault_locomotion_isaaclab.tasks.custom_events as custom_events
@@ -73,7 +75,7 @@ class EventCfg:
                 "operation": "scale"},
     )
 
-    
+
     base_external_force_torque = EventTerm(
         func=mdp.apply_external_force_torque,
         mode="reset",
@@ -83,13 +85,13 @@ class EventCfg:
             "torque_range": (-5.0, 5.0),
         },
     )
-    
-    
+
+
     randomize_joint_parameters = EventTerm(
         func=custom_events.randomize_joint_parameters,
         mode="reset",
         params={
-            "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"]), 
+            "asset_cfg": SceneEntityCfg("robot", joint_names=[".*"]),
             "friction_distribution_params": (0.8, 1.2),
             "armature_distribution_params": (0.8, 1.2),
             "operation": "scale",
@@ -128,6 +130,7 @@ class EventCfg:
     )
 
 
+
 @configclass
 class PhysicsCfg(PresetCfg):
     isaacsim_physx = PhysxCfg(gpu_max_rigid_patch_count=2**23)
@@ -152,191 +155,64 @@ class PhysicsCfg(PresetCfg):
 
 
 @configclass
-class PegasusFlatEnvCfg(DirectRLEnvCfg):
-    # env
-    episode_length_s = 20.0
-    decimation = 4
-    action_scale = 0.5
+class CommandsCfg:
+    """Commands of the policy: base velocity (see custom_events._sample_random_commands)."""
+
+    # Velocity command bounds: each command is sampled uniformly in [-max, max]
+    commands_lin_vel_x_max = 0.3 # [m/s]
+    commands_lin_vel_y_max = 0.25 # [m/s]
+    commands_ang_vel_z_max = 0.3 # [rad/s]
+
+    # At every full reset num_standing_envs random envs are picked, and they always get a zero velocity command
+    num_standing_envs = 500
+
+
+@configclass
+class ActionsCfg:
+    """Policy actions: joint position offsets from the default joint positions, scaled by action_scale."""
+
     action_space = 12
-    observation_space = 3 # base linear velocity
-    observation_space += 3 # base angular velocity  
-    observation_space += 3 # projected gravity in base frame
-    observation_space += 3 # command (desired linear vel in x and y, desired yaw rate)
-    observation_space += 12 # joint positions
-    observation_space += 12 # joint velocities
-    observation_space += 12 # last actions
-    observation_space += 12 # joint status
+    action_scale = 0.5
 
-    use_clock_signal = False
-    if(use_clock_signal):
-        observation_space += 8 # clock signal for periodic gait (sin and cos of the phase of each leg)
+    # Desired clip actions
+    desired_clip_actions = 6.0
+    use_filter_actions = True
+    action_filter_alpha = 0.8 # exponential moving average, lower is smoother but adds delay
 
-    single_observation_space = observation_space # Usefull for concatenating history
-
-    # observation history
-    use_observation_history = True
-    if(use_observation_history):
-        history_length = 5
-        observation_space *= history_length
-    else:
-        history_length = 1
-
-    use_varying_action_space = False # if used MoE with varying expert_output_dims, check moe_cfg.py
-    observation_space += 1 # expert activation
-
-    base_state_source = "concurrent_se"  # "ground_truth" | "imu" | "concurrent_se"
-    if(base_state_source == "concurrent_se"):
-        concurrent_state_est_network_type = "tcn" # "mlp" or "tcn"
-        
-        concurrent_state_est_output_space = 3 #lin_vel_b
-        
-        #single_concurrent_state_est_observation_space = 3 # base linear acceleration
-        single_concurrent_state_est_observation_space = 3 # base angular velocity  
-        single_concurrent_state_est_observation_space += 3 # projected gravity in base frame
-        single_concurrent_state_est_observation_space += 3 # command (desired linear vel in x and y, desired yaw rate)
-        single_concurrent_state_est_observation_space += 12 # joint positions
-        single_concurrent_state_est_observation_space += 12 # joint velocities
-        single_concurrent_state_est_observation_space += 12 # last actions
-        concurrent_state_est_history_length = 5 
-        concurrent_state_est_observation_space = single_concurrent_state_est_observation_space*concurrent_state_est_history_length
-        
-        concurrent_state_est_batch_size = 512
-        concurrent_state_est_train_epochs = 1000
-        concurrent_state_est_lr = 1e-3
-        concurrent_state_est_ep_saving_interval = 1000
-        concurrent_state_est_ep_saving_start = 8000
-        concurrent_state_est_ep_saving_end = 12000
-        # If True, between ep_saving_start and ep_saving_start + ep_saving_interval the velocity
-        # fed to the policy blends ground truth and SE prediction with a decreasing alpha on ground truth
-        concurrent_state_est_blend_transition = True
-
-
-    use_rma = False
-    if(use_rma):
-        rma_network_type = "tcn" # "mlp" or "tcn"
-        rma_output_space = 12 # joint status, predicted as logits (1 working, 0 failed)
-
-        #single_rma_observation_space = 3 # base linear acceleration
-        single_rma_observation_space = 3 # base angular velocity  
-        single_rma_observation_space += 3 # projected gravity in base frame
-        single_rma_observation_space += 3 # command (desired linear vel in x and y, desired yaw rate)
-        single_rma_observation_space += 12 # joint positions
-        single_rma_observation_space += 12 # joint velocities
-        single_rma_observation_space += 12 # last actions
-        rma_history_length = 5
-        rma_observation_space = single_rma_observation_space*rma_history_length
-    
-        rma_batch_size = 512
-        rma_train_epochs = 1000
-        rma_lr = 1e-3
-        rma_ep_saving_interval = 1000
-        rma_ep_saving_start = 6000
-        rma_ep_saving_end = 8000
-        # Samples saved at every step from the envs right after a failure injected while walking (rare but the
-        # ones where the RMA has to detect it), taken in this window of steps after the failure
-        rma_onset_samples_per_step = 4  # out of 16
-        rma_onset_window = (3, 30)
-
-
-    # Base-centered height scanner for pose-related rewards and privileged observations.
-    pose_height_scanner = RayCasterCfg(
-        prim_path="/World/envs/env_.*/Robot/Geometry/base",
-        offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 2.0)),
-        ray_alignment='yaw',
-        pattern_cfg=patterns.GridPatternCfg(resolution=0.2, size=[0.6, 0.6]),
-        debug_vis=False,
-        mesh_prim_paths=["/World/ground"],
-        global_world_only=True,
-    )
-
-    # Template copied onto each foot link to measure the terrain immediately around that foot.
-    foot_height_scanner = RayCasterCfg(
-        prim_path="/World/envs/env_.*/Robot/Geometry/base/FL_hip/FL_thigh/FL_calf/FL_foot",
-        offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 2.0)),
-        ray_alignment="yaw",
-        pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=[0.1, 0.1]),
-        debug_vis=False,
-        mesh_prim_paths=["/World/ground"],
-        global_world_only=True,
-    )
-
-    # asymmetric ppo
-    use_asymmetric_ppo = True
-    if(use_asymmetric_ppo):
-        state_space = observation_space
-        state_space += 12 #P gain
-        state_space += 12 #D gain
-        state_space += 2 #base pitch and height
-        state_space += 3 #clean lin vel b
-        state_space += 4 #contacts foot
-        state_space += 8 #feet air and contact time
-        state_space += 4 #foot error
-
-        pattern_cfg = pose_height_scanner.pattern_cfg
-        height_map_x_points = int(round(pattern_cfg.size[0] / pattern_cfg.resolution)) + 1
-        height_map_y_points = int(round(pattern_cfg.size[1] / pattern_cfg.resolution)) + 1
-        state_space += height_map_x_points * height_map_y_points
-    else:
-        state_space = 0
-
-
-    # simulation
-    sim: SimulationCfg = SimulationCfg(
-        dt=1 / 200,
-        render_interval=decimation,
-        #disable_contact_processing=True,
-        physics_material=sim_utils.RigidBodyMaterialCfg(
-            # "max" (not "multiply"): Newton/MJWarp ignores "multiply" and always uses max (IsaacLab PR #8877).
-            # With max + low ground mu, effective mu = max(0.2, robot mu) -> spans the full randomized range on all backends.
-            friction_combine_mode="max",
-            restitution_combine_mode="multiply",
-            static_friction=0.2,
-            dynamic_friction=0.2,
-            restitution=0.0,
-        ),
-        physics=PhysicsCfg(),
-        use_newton_actuators=False,
-    )
-    terrain = TerrainImporterCfg(
-        prim_path="/World/ground",
-        terrain_type="plane",
-        collision_group=-1,
-        physics_material=sim_utils.RigidBodyMaterialCfg(
-            # "max" (not "multiply"): Newton/MJWarp ignores "multiply" and always uses max (IsaacLab PR #8877).
-            # With max + low ground mu, effective mu = max(0.2, robot mu) -> spans the full randomized range on all backends.
-            friction_combine_mode="max",
-            restitution_combine_mode="multiply",
-            static_friction=0.2,
-            dynamic_friction=0.2,
-            restitution=0.0,
-        ),
-        debug_vis=False,
-    )
-
-    # an imu sensor in case we don't want any state estimator (for now we can't use sites from the xml)
-    imu = ImuCfg(
-        prim_path="/World/envs/env_.*/Robot/Geometry/base",
-        offset=ImuCfg.OffsetCfg(
-            pos=(-0.0077, -0.00036, -0.029),
-            #rot=(0, 0, -0.70710678, 0.70710678)
-        ), 
-        debug_vis=False)
-
-
-    # scene
-    scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=4096, env_spacing=4.0, replicate_physics=True)
-
-    # events
-    events: EventCfg = EventCfg()
-
+    # if used MoE with varying expert_output_dims, check moe_cfg.py
+    use_varying_action_space = False
 
     # at every time-step add gaussian noise + bias. The bias is a gaussian sampled at reset
     action_noise_model: NoiseModelWithAdditiveBiasCfg = NoiseModelWithAdditiveBiasCfg(
         noise_cfg=GaussianNoiseCfg(mean=0.0, std=0.05, operation="add"),
         bias_noise_cfg=GaussianNoiseCfg(mean=0.0, std=0.015, operation="abs"),
     )
+
+
+@configclass
+class ObservationsCfg:
+    """Observations of the actor and of the critic (asymmetric ppo): terms, history, noise and sizes."""
+
+    use_clock_signal = False # clock signal for periodic gait (sin and cos of the phase of each leg)
+
+    # observation history
+    use_observation_history = True
+    if(use_observation_history):
+        history_length = 5
+    else:
+        history_length = 1
+
+    # asymmetric ppo: the critic gets privileged observations
+    use_asymmetric_ppo = True
+
+    # Sizes of the actor observation (single step and with the history) and of the critic observation, computed in
+    # the __post_init__ of the env cfg from the terms above
+    single_observation_space: int = 0
+    observation_space: int = 0
+    state_space: int = 0
+
     # at every time-step add gaussian noise + bias. The bias is a gaussian sampled at reset.
-    # The std is set separately for each observation term with observation_noise_std
+    # The std is set separately for each observation term with observation_noise_std below
     observation_noise_model: NoiseModelWithAdditiveBiasCfg = NoiseModelWithAdditiveBiasCfg(
         noise_cfg=GaussianNoiseCfg(mean=0.0, operation="add"),
         bias_noise_cfg=GaussianNoiseCfg(mean=0.0, operation="abs"),
@@ -360,19 +236,70 @@ class PegasusFlatEnvCfg(DirectRLEnvCfg):
         "expert_activation": (0.0, 0.0),
     }
 
-    # robot
-    robot: ArticulationCfg = PEGASUS_CFG.replace(prim_path="/World/envs/env_.*/Robot")
-    contact_sensor: ContactSensorCfg = ContactSensorCfg(
-        prim_path="/World/envs/env_.*/Robot/.*", history_length=3, update_period=0.005, track_air_time=True
-    )
+
+@configclass
+class ConcurrentStateEstimatorCfg:
+    """Concurrent state estimator: network trained alongside the policy that predicts the base linear velocity
+    from the history of the proprioceptive observations."""
+
+    concurrent_state_est_network_type = "tcn" # "mlp" or "tcn"
+
+    concurrent_state_est_output_space = 3 #lin_vel_b
+
+    #single_concurrent_state_est_observation_space = 3 # base linear acceleration
+    single_concurrent_state_est_observation_space = 3 # base angular velocity
+    single_concurrent_state_est_observation_space += 3 # projected gravity in base frame
+    single_concurrent_state_est_observation_space += 3 # command (desired linear vel in x and y, desired yaw rate)
+    single_concurrent_state_est_observation_space += 12 # joint positions
+    single_concurrent_state_est_observation_space += 12 # joint velocities
+    single_concurrent_state_est_observation_space += 12 # last actions
+    concurrent_state_est_history_length = 5
+    concurrent_state_est_observation_space = single_concurrent_state_est_observation_space*concurrent_state_est_history_length
+
+    concurrent_state_est_batch_size = 512
+    concurrent_state_est_train_epochs = 1000
+    concurrent_state_est_lr = 1e-3
+    concurrent_state_est_ep_saving_interval = 1000
+    concurrent_state_est_ep_saving_start = 8000
+    concurrent_state_est_ep_saving_end = 12000
+    # If True, between ep_saving_start and ep_saving_start + ep_saving_interval the velocity
+    # fed to the policy blends ground truth and SE prediction with a decreasing alpha on ground truth
+    concurrent_state_est_blend_transition = True
 
 
-    # Desired tracking variables
-    desired_base_height = 0.60
-    # Desired front-hip height above local terrain (used for two_legs front-hip tracking)
-    desired_front_hip_height = 0.45
-    desired_feet_height = 0.05
-    foot_radius = 0.041 # radius of the foot collision sphere
+@configclass
+class RMACfg:
+    """Rapid Motor Adaptation: network that estimates the joint status (which joints failed) from the history of
+    the proprioceptive observations."""
+
+    rma_network_type = "tcn" # "mlp" or "tcn"
+    rma_output_space = 12 # joint status, predicted as logits (1 working, 0 failed)
+
+    #single_rma_observation_space = 3 # base linear acceleration
+    single_rma_observation_space = 3 # base angular velocity
+    single_rma_observation_space += 3 # projected gravity in base frame
+    single_rma_observation_space += 3 # command (desired linear vel in x and y, desired yaw rate)
+    single_rma_observation_space += 12 # joint positions
+    single_rma_observation_space += 12 # joint velocities
+    single_rma_observation_space += 12 # last actions
+    rma_history_length = 5
+    rma_observation_space = single_rma_observation_space*rma_history_length
+
+    rma_batch_size = 512
+    rma_train_epochs = 1000
+    rma_lr = 1e-3
+    rma_ep_saving_interval = 1000
+    rma_ep_saving_start = 6000
+    rma_ep_saving_end = 8000
+    # Samples saved at every step from the envs right after a failure injected while walking (rare but the
+    # ones where the RMA has to detect it), taken in this window of steps after the failure
+    rma_onset_samples_per_step = 4  # out of 16
+    rma_onset_window = (3, 30)
+
+
+@configclass
+class FailuresCfg:
+    """Joint failures: each env gets one of the active failure types at every reset (see custom_events)."""
 
     # Type of failures, put 1 to the one that should happen, and 0 to the rest
     all_fine = 1
@@ -411,8 +338,8 @@ class PegasusFlatEnvCfg(DirectRLEnvCfg):
     fl_rr_all_failed = 0
     fr_rl_all_failed = 0
     failure_type_activation = [
-                        all_fine, 
-                        rl_rr_all_failed, 
+                        all_fine,
+                        rl_rr_all_failed,
                         fl_thigh_calf_failed, fr_thigh_calf_failed, rl_thigh_calf_failed, rr_thigh_calf_failed,
                         fl_hip_failed, fr_hip_failed, rl_hip_failed, rr_hip_failed,
                         fl_thigh_failed, fr_thigh_failed, rl_thigh_failed, rr_thigh_failed,
@@ -423,18 +350,27 @@ class PegasusFlatEnvCfg(DirectRLEnvCfg):
                         fl_rl_all_failed, fr_rr_all_failed, fl_rr_all_failed, fr_rl_all_failed
                         ]
 
-    desired_joints_order = ['FL_hip_joint', 'FR_hip_joint', 'RL_hip_joint', 'RR_hip_joint',
-                           'FL_thigh_joint', 'FR_thigh_joint', 'RL_thigh_joint', 'RR_thigh_joint',  
-                           'FL_calf_joint', 'FR_calf_joint', 'RL_calf_joint', 'RR_calf_joint']
 
-    # Sign of each joint type after the left-right reflection (agents/rsl_rl_symmetry.py), from the MJCF kinematics:
-    # the hip axes of the right legs are mirrored, so no joint changes sign
-    symmetry_joint_signs = {"hip": 1.0, "thigh": 1.0, "calf": 1.0}
+@configclass
+class RewardsCfg:
+    """Reward scales and parameters (custom_rewards.py). Some parameters are also used elsewhere, as noted next to them."""
 
-    # Desired clip actions
-    desired_clip_actions = 6.0
-    use_filter_actions = True
-    action_filter_alpha = 0.8 # exponential moving average, lower is smoother but adds delay
+    # Desired tracking variables
+    desired_base_height = 0.60 # also used by the privileged observations of the critic
+    # Desired front-hip height above local terrain (used for two_legs front-hip tracking)
+    desired_front_hip_height = 0.45
+    desired_feet_height = 0.05 # also used by the privileged observations of the critic
+    foot_radius = 0.041 # radius of the foot collision sphere
+
+    # Gait: step frequency, duty factor and phase offset of each leg for the periodic rewards. Also used by the clock
+    # signal of the observations (observations_cfg.use_clock_signal) and read by the deploy
+    # Desired step freq and duty factor (if periodic gait contact suggestion is used)
+    desired_step_freq = 1.4
+    desired_step_freq_max = 1.8
+    step_freq_vel_norm_low = 0.4
+    step_freq_vel_norm_high = 0.8
+    desired_duty_factor = 0.65
+    desired_phase_offset = [0.0, 0.5, 0.5, 0.0] #FL, FR, RL, RR
 
 
     # Tracking reward scale
@@ -444,7 +380,7 @@ class PegasusFlatEnvCfg(DirectRLEnvCfg):
     ang_vel_reward_scale = -0.25
     orientation_reward_scale = -15.0
     height_reward_scale = 1.0
-    
+
     # Joint reward scale
     joints_torque_reward_scale = -2.5e-7
     joints_accel_reward_scale = -2.5e-7
@@ -462,16 +398,15 @@ class PegasusFlatEnvCfg(DirectRLEnvCfg):
 
     # Contact suggestion reward scale
     periodic_contact_suggestion_reward_scale =  0.0
-    # Desired step freq and duty factor (if periodic gait contact suggestion is used)
-    desired_step_freq = 1.4
-    desired_step_freq_max = 1.8
-    step_freq_vel_norm_low = 0.4
-    step_freq_vel_norm_high = 0.8
-    desired_duty_factor = 0.65
-    desired_phase_offset = [0.0, 0.5, 0.5, 0.0] #FL, FR, RL, RR
-
     stance_contact_suggestion_reward_scale = 1.0
-    
+
+    # Minimum number of feet in stance at the same time: every missing foot is penalized. With 1 only the flight
+    # phases (all the feet in the air) are penalized, so it works also with one or two failed legs
+    min_feet_in_stance = 1
+    feet_min_stance_contacts_reward_scale = -1.0
+    # [s] air time before a foot counts as lifted
+    feet_min_stance_contacts_grace = 0.0
+
 
     # Feet reward scale
     feet_air_time_reward_scale = 0.5
@@ -485,9 +420,9 @@ class PegasusFlatEnvCfg(DirectRLEnvCfg):
     feet_slide_reward_scale = -0.25
 
     feet_landing_vel_reward_scale = -1.0
-    
+
     feet_to_hip_distance_reward_scale = 1.5
-    # This is used in locomotion_env.py for the above reward
+    # This is used in fault_locomotion_env.py for the above reward
     desired_hip_offset_y = 0.148
     desired_hip_offset_x = 0.112
 
@@ -495,9 +430,9 @@ class PegasusFlatEnvCfg(DirectRLEnvCfg):
     # Distance of the COM from the closest edge of the support triangle at which com_support_polygon saturates [m]:
     # the reward grows linearly from 0 on the edge to 1 here, and stays at 1 further inside
     com_support_polygon_margin = 0.10
-    
-    feet_edge_stance_reward_scale = 0.0
-    feet_edge_swing_reward_scale = -1.0
+
+    feet_edge_stance_reward_scale = -0.0
+    feet_edge_swing_reward_scale = -0.0
     feet_edge_swing_margin = 0.04 # desired horizontal distance of the swing foot from a riser face [m]
     feet_edge_swing_height_margin = 0.01 # the foot bottom has to be this much below the riser top to be penalized, and this much above its base to count as touching it [m]
     feet_edge_height_threshold = 0.05
@@ -513,8 +448,173 @@ class PegasusFlatEnvCfg(DirectRLEnvCfg):
     two_legs_front_hip_height_reward_scale = 1.0
 
 
-import isaaclab.terrains as terrain_gen
-from isaaclab.terrains.terrain_generator_cfg import TerrainGeneratorCfg
+@configclass
+class PegasusFlatEnvCfg(DirectRLEnvCfg):
+    # env
+    episode_length_s = 20.0
+    decimation = 4
+
+
+    # an imu sensor in case we don't want any state estimator (for now we can't use sites from the xml)
+    imu = ImuCfg(
+        prim_path="/World/envs/env_.*/Robot/Geometry/base",
+        offset=ImuCfg.OffsetCfg(
+            pos=(-0.0077, -0.00036, -0.029),
+            #rot=(0, 0, -0.70710678, 0.70710678)
+        ),
+        debug_vis=False
+    )
+
+
+    base_state_source = "concurrent_se"  # "ground_truth" | "imu" | "concurrent_se"
+    # Concurrent state estimator of the base linear velocity (only with base_state_source == "concurrent_se")
+    concurrent_state_est_cfg: ConcurrentStateEstimatorCfg | None = (
+        ConcurrentStateEstimatorCfg() if base_state_source == "concurrent_se" else None
+    )
+
+    # Rapid Motor Adaptation: estimate of the joint status from the proprioceptive history
+    use_rma = False
+    rma_cfg: RMACfg | None = RMACfg() if use_rma else None
+
+
+    # Base-centered height scanner for pose-related rewards and privileged observations.
+    pose_height_scanner = RayCasterCfg(
+        prim_path="/World/envs/env_.*/Robot/Geometry/base",
+        offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 2.0)),
+        ray_alignment='yaw',
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.2, size=[0.6, 0.6]),
+        debug_vis=False,
+        mesh_prim_paths=["/World/ground"],
+        global_world_only=True,
+    )
+
+    # Template copied onto each foot link to measure the terrain immediately around that foot.
+    foot_height_scanner = RayCasterCfg(
+        prim_path="/World/envs/env_.*/Robot/Geometry/base/FL_hip/FL_thigh/FL_calf/FL_foot",
+        offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 2.0)),
+        ray_alignment="yaw",
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=[0.1, 0.1]),
+        debug_vis=False,
+        mesh_prim_paths=["/World/ground"],
+        global_world_only=True,
+    )
+
+
+    # simulation
+    sim: SimulationCfg = SimulationCfg(
+        dt=1 / 200,
+        render_interval=decimation,
+        #disable_contact_processing=True,
+        physics_material=sim_utils.RigidBodyMaterialCfg(
+            # "max" (not "multiply"): Newton/MJWarp ignores "multiply" and always uses max (IsaacLab PR #8877).
+            # With max + low ground mu, effective mu = max(0.2, robot mu) -> spans the full randomized range on all backends.
+            friction_combine_mode="max",
+            restitution_combine_mode="multiply",
+            static_friction=0.2,
+            dynamic_friction=0.2,
+            restitution=0.0,
+        ),
+        physics=PhysicsCfg(),
+        use_newton_actuators=False,
+    )
+    terrain = TerrainImporterCfg(
+        prim_path="/World/ground",
+        terrain_type="plane",
+        collision_group=-1,
+        physics_material=sim_utils.RigidBodyMaterialCfg(
+            # "max" (not "multiply"): Newton/MJWarp ignores "multiply" and always uses max (IsaacLab PR #8877).
+            # With max + low ground mu, effective mu = max(0.2, robot mu) -> spans the full randomized range on all backends.
+            friction_combine_mode="max",
+            restitution_combine_mode="multiply",
+            static_friction=0.2,
+            dynamic_friction=0.2,
+            restitution=0.0,
+        ),
+        debug_vis=False,
+    )
+
+
+    # scene
+    scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=4096, env_spacing=4.0, replicate_physics=True)
+
+    # events
+    events: EventCfg = EventCfg()
+
+    # commands: base velocity commands
+    commands_cfg: CommandsCfg = CommandsCfg()
+
+    # actions: size, scale, clip, filter and noise
+    actions_cfg: ActionsCfg = ActionsCfg()
+
+    # observations: terms, history, noise and sizes of the actor and critic observations
+    observations_cfg: ObservationsCfg = ObservationsCfg()
+
+    # rewards: scales and parameters
+    rewards_cfg: RewardsCfg = RewardsCfg()
+
+    # failures: which failure types are sampled
+    failures_cfg: FailuresCfg = FailuresCfg()
+
+
+    # robot
+    robot: ArticulationCfg = PEGASUS_CFG.replace(prim_path="/World/envs/env_.*/Robot")
+    contact_sensor: ContactSensorCfg = ContactSensorCfg(
+        prim_path="/World/envs/env_.*/Robot/.*", history_length=3, update_period=0.005, track_air_time=True
+    )
+
+    desired_joints_order = ['FL_hip_joint', 'FR_hip_joint', 'RL_hip_joint', 'RR_hip_joint',
+                           'FL_thigh_joint', 'FR_thigh_joint', 'RL_thigh_joint', 'RR_thigh_joint',
+                           'FL_calf_joint', 'FR_calf_joint', 'RL_calf_joint', 'RR_calf_joint']
+
+    # Sign of each joint type after the left-right reflection (agents/rsl_rl_symmetry.py), from the MJCF kinematics:
+    # the hip axes of the right legs are mirrored, so no joint changes sign
+    symmetry_joint_signs = {"hip": 1.0, "thigh": 1.0, "calf": 1.0}
+
+
+    def __post_init__(self) -> None:
+        obs = self.observations_cfg
+
+        # Size of the actor observation
+        obs.observation_space = 3 # base linear velocity
+        obs.observation_space += 3 # base angular velocity
+        obs.observation_space += 3 # projected gravity in base frame
+        obs.observation_space += 3 # command (desired linear vel in x and y, desired yaw rate)
+        obs.observation_space += 12 # joint positions
+        obs.observation_space += 12 # joint velocities
+        obs.observation_space += 12 # last actions
+        obs.observation_space += 12 # joint status (the RMA prediction with use_rma)
+        if(obs.use_clock_signal):
+            obs.observation_space += 8 # clock signal for periodic gait (sin and cos of the phase of each leg)
+        obs.single_observation_space = obs.observation_space # Usefull for concatenating history
+        obs.observation_space *= obs.history_length # observation history
+        obs.observation_space += 1 # expert activation
+
+        # Size of the critic observation (asymmetric ppo)
+        if(obs.use_asymmetric_ppo):
+            obs.state_space = obs.observation_space
+            obs.state_space += 12 #P gain
+            obs.state_space += 12 #D gain
+            obs.state_space += 2 #base pitch and height
+            obs.state_space += 3 #clean lin vel b
+            obs.state_space += 4 #contacts foot
+            obs.state_space += 8 #feet air and contact time
+            obs.state_space += 4 #foot error
+
+            pattern_cfg = self.pose_height_scanner.pattern_cfg
+            height_map_x_points = int(round(pattern_cfg.size[0] / pattern_cfg.resolution)) + 1
+            height_map_y_points = int(round(pattern_cfg.size[1] / pattern_cfg.resolution)) + 1
+            obs.state_space += height_map_x_points * height_map_y_points
+        else:
+            obs.state_space = 0
+
+        # Isaac Lab (DirectRLEnv) reads the spaces and the noise models from the env cfg
+        self.action_space = self.actions_cfg.action_space
+        self.action_noise_model = self.actions_cfg.action_noise_model
+        self.observation_space = obs.observation_space
+        self.state_space = obs.state_space
+        self.observation_noise_model = obs.observation_noise_model
+
+
 @configclass
 class PegasusRoughBlindEnvCfg(PegasusFlatEnvCfg):
 
@@ -558,27 +658,18 @@ class PegasusRoughBlindEnvCfg(PegasusFlatEnvCfg):
         },
     )
 
-    """Rough terrains configuration."""
-    terrain = TerrainImporterCfg(
-        prim_path="/World/ground",
-        terrain_type="generator",
-        terrain_generator=ROUGH_TERRAINS_CFG,
-        max_init_terrain_level=10,
-        collision_group=-1,
-        physics_material=sim_utils.RigidBodyMaterialCfg(
-            # "max" (not "multiply"): Newton/MJWarp ignores "multiply" and always uses max (IsaacLab PR #8877).
-            # With max + low ground mu, effective mu = max(0.2, robot mu) -> spans the full randomized range on all backends.
-            friction_combine_mode="max",
-            restitution_combine_mode="multiply",
-            static_friction=0.2,
-            dynamic_friction=0.2,
-        ),
-        visual_material=sim_utils.MdlFileCfg(
+    def __post_init__(self) -> None:
+        super().__post_init__()
+
+        # same ground (physics material) of the flat env, but with the rough terrain generator
+        self.terrain.terrain_type = "generator"
+        self.terrain.terrain_generator = self.ROUGH_TERRAINS_CFG
+        self.terrain.max_init_terrain_level = 10
+        self.terrain.visual_material = sim_utils.MdlFileCfg(
             mdl_path="{NVIDIA_NUCLEUS_DIR}/Materials/Base/Architecture/Shingles_01.mdl",
             project_uvw=True,
-        ),
-        debug_vis=False,
-    )
+        )
+
 
     # we add a height scanner for the feet edge rewards (only used in the rewards, so also for blind locomotion)
     edge_height_scanner = RayCasterCfg(
@@ -597,12 +688,18 @@ class PegasusRoughBlindEnvCfg(PegasusFlatEnvCfg):
 class PegasusRoughVisionEnvCfg(PegasusRoughBlindEnvCfg):
 
     def __post_init__(self) -> None:
+        super().__post_init__()
+
         pattern_cfg = self.perceptive_height_scanner.pattern_cfg
         height_map_x_points = int(round(pattern_cfg.size[0] / pattern_cfg.resolution)) + 1
         height_map_y_points = int(round(pattern_cfg.size[1] / pattern_cfg.resolution)) + 1
-        self.observation_space = self.observation_space + height_map_x_points * height_map_y_points
+        self.observations_cfg.observation_space += height_map_x_points * height_map_y_points
+        self.observation_space = self.observations_cfg.observation_space
+        if self.observations_cfg.use_asymmetric_ppo:
+            self.observations_cfg.state_space += height_map_x_points * height_map_y_points # the critic also gets the actor obs
+            self.state_space = self.observations_cfg.state_space
 
-        self.feet_edge_stance_reward_scale = -1.0
+        self.rewards_cfg.feet_edge_stance_reward_scale = -0.0
 
     # green dots on the terrain hit by the perceptive height scanner, red dots on the height map seen by the policy
     # (with the observation noise)

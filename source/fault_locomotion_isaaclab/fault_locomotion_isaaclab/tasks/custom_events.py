@@ -679,9 +679,9 @@ def _sample_random_commands(self, env_ids: torch.Tensor | None = None) -> torch.
     num_commands = self.num_envs if env_ids is None else env_ids.shape[0]
     commands = torch.empty(num_commands, self._commands.shape[1], device=self.device, dtype=self._commands.dtype)
     commands.uniform_(-1.0, 1.0)
-    commands[:, 0] *= 0.3
-    commands[:, 1] *= 0.25
-    commands[:, 2] *= 0.3
+    commands[:, 0] *= self.cfg.commands_cfg.commands_lin_vel_x_max
+    commands[:, 1] *= self.cfg.commands_cfg.commands_lin_vel_y_max
+    commands[:, 2] *= self.cfg.commands_cfg.commands_ang_vel_z_max
 
     #per_leg_joint_status = self._per_leg_joint_status if env_ids is None else self._per_leg_joint_status[env_ids]
     #legs_status = per_leg_joint_status.all(dim=2)
@@ -734,18 +734,18 @@ def _steps_since_failure_onset(self) -> torch.Tensor:
 def _get_new_random_failures(self):
     """Inject a failure while walking, at a fixed moment of the episode (after the commands restart).
 
-    Only all fine -> failure: the healthy envs get one of the active failures in cfg.failure_type_activation
+    Only all fine -> failure: the healthy envs get one of the active failures in cfg.failures_cfg.failure_type_activation
     (all fine excluded), the failed envs keep their failure (a broken joint does not recover).
 
     self._failure_type is not modified: it is the failure assigned to the env, restored at every reset
     and used by the terrain curriculum. Updating it would make the failure distribution drift away from
-    cfg.failure_type_activation over the episodes.
+    cfg.failures_cfg.failure_type_activation over the episodes.
     """
     failure_resample_time = self.episode_length_buf == _failure_onset_step(self)
     if not torch.any(failure_resample_time):
         return
 
-    failure_type_activation = self.cfg.failure_type_activation
+    failure_type_activation = self.cfg.failures_cfg.failure_type_activation
     if sum(failure_type_activation[1:]) <= 0:
         return
 

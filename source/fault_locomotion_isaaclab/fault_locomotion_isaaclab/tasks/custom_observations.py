@@ -52,15 +52,15 @@ def _get_concurrent_state_estimation(self):
 
     # Prediction
     num_episode_from_start = self.common_step_counter / 24. #self.max_episode_length #HACK this should be taken from rsl rl
-    num_final_episode_from_start = self.cfg.concurrent_state_est_ep_saving_end
-    if num_episode_from_start > self.cfg.concurrent_state_est_ep_saving_start:
+    num_final_episode_from_start = self.cfg.concurrent_state_est_cfg.concurrent_state_est_ep_saving_end
+    if num_episode_from_start > self.cfg.concurrent_state_est_cfg.concurrent_state_est_ep_saving_start:
         with torch.no_grad(): 
             prediction_concurrent_state_est = self._concurrent_state_est_network(obs_concurrent_state_est)
         linear_velocity_b = prediction_concurrent_state_est[:, :3]
         # Optional smooth transition: in the first interval after the start, blend ground truth
         # and prediction with a weight alpha on the ground truth decreasing linearly from 1 to 0
-        if getattr(self.cfg, "concurrent_state_est_blend_transition", False):
-            progress = (num_episode_from_start - self.cfg.concurrent_state_est_ep_saving_start) / self.cfg.concurrent_state_est_ep_saving_interval
+        if getattr(self.cfg.concurrent_state_est_cfg, "concurrent_state_est_blend_transition", False):
+            progress = (num_episode_from_start - self.cfg.concurrent_state_est_cfg.concurrent_state_est_ep_saving_start) / self.cfg.concurrent_state_est_cfg.concurrent_state_est_ep_saving_interval
             alpha = max(0.0, 1.0 - progress)
             if alpha > 0.0:
                 linear_velocity_b = alpha * self._robot.data.root_lin_vel_b + (1.0 - alpha) * linear_velocity_b
@@ -68,12 +68,12 @@ def _get_concurrent_state_estimation(self):
         linear_velocity_b = self._robot.data.root_lin_vel_b
 
     # Train at some interval
-    if (num_episode_from_start % self.cfg.concurrent_state_est_ep_saving_interval == 0 and 
-        num_episode_from_start > self.cfg.concurrent_state_est_ep_saving_start - 1 and 
+    if (num_episode_from_start % self.cfg.concurrent_state_est_cfg.concurrent_state_est_ep_saving_interval == 0 and 
+        num_episode_from_start > self.cfg.concurrent_state_est_cfg.concurrent_state_est_ep_saving_start - 1 and 
             num_episode_from_start < num_final_episode_from_start - 500):  # Adjust the interval as needed
-        self._concurrent_state_est_network.train_network(batch_size=self.cfg.concurrent_state_est_batch_size, 
-                                                        epochs=self.cfg.concurrent_state_est_train_epochs, 
-                                                        learning_rate=self.cfg.concurrent_state_est_lr, device=self.device)
+        self._concurrent_state_est_network.train_network(batch_size=self.cfg.concurrent_state_est_cfg.concurrent_state_est_batch_size, 
+                                                        epochs=self.cfg.concurrent_state_est_cfg.concurrent_state_est_train_epochs, 
+                                                        learning_rate=self.cfg.concurrent_state_est_cfg.concurrent_state_est_lr, device=self.device)
         # Save the network
         self._concurrent_state_est_network.save_network(_supervised_network_path(self, "concurrent_state_estimator.pth"), self.device)    
 
@@ -114,20 +114,20 @@ def _get_rma(self):
     # the RMA has to detect the failure: we always save some of them. The very first steps are skipped, since the
     # failure is not visible yet in the observations and they would only teach false alarms
     steps_since_onset = custom_events._steps_since_failure_onset(self)
-    onset_window = getattr(self.cfg, "rma_onset_window", (3, 30))
+    onset_window = getattr(self.cfg.rma_cfg, "rma_onset_window", (3, 30))
     onset_ids = torch.nonzero(
         (steps_since_onset >= onset_window[0]) & (steps_since_onset <= onset_window[1]), as_tuple=False
     ).squeeze(-1)
     self._rma_network.dataset.add_sample(
         obs, outputs_rma,
         priority_ids=onset_ids,
-        num_priority_samples=getattr(self.cfg, "rma_onset_samples_per_step", 4),
+        num_priority_samples=getattr(self.cfg.rma_cfg, "rma_onset_samples_per_step", 4),
     )
 
     # Prediction
     num_episode_from_start = self.common_step_counter / 24. #self.max_episode_length #HACK this should be taken from rsl rl
-    num_final_episode_from_start = self.cfg.rma_ep_saving_end
-    if num_episode_from_start > self.cfg.rma_ep_saving_start:
+    num_final_episode_from_start = self.cfg.rma_cfg.rma_ep_saving_end
+    if num_episode_from_start > self.cfg.rma_cfg.rma_ep_saving_start:
         with torch.no_grad():
             prediction_rma = self._rma_network(obs)
         # The network outputs logits
@@ -137,12 +137,12 @@ def _get_rma(self):
         obs_rma = outputs_rma
 
     # Train at some interval
-    if (num_episode_from_start % self.cfg.rma_ep_saving_interval == 0 and
-        num_episode_from_start > self.cfg.rma_ep_saving_start - 1 and
+    if (num_episode_from_start % self.cfg.rma_cfg.rma_ep_saving_interval == 0 and
+        num_episode_from_start > self.cfg.rma_cfg.rma_ep_saving_start - 1 and
             num_episode_from_start < num_final_episode_from_start - 500):  # Adjust the interval as needed
-        self._rma_network.train_network(batch_size=self.cfg.rma_batch_size,
-                                        epochs=self.cfg.rma_train_epochs,
-                                        learning_rate=self.cfg.rma_lr,
+        self._rma_network.train_network(batch_size=self.cfg.rma_cfg.rma_batch_size,
+                                        epochs=self.cfg.rma_cfg.rma_train_epochs,
+                                        learning_rate=self.cfg.rma_cfg.rma_lr,
                                         device=self.device,
                                         loss_type="binary_cross_entropy_with_logits")
         # Save the network
@@ -214,7 +214,7 @@ def _get_privileged_observation(self):
     height_data_scanner = torch.nan_to_num(height_data_scanner, nan=0.0, posinf=1.0, neginf=-1.0)
     height_data_scanner = torch.clip(height_data_scanner, min=-5, max=5) # Handle inf values
     mean_height_ray = torch.mean(height_data_scanner, dim=1)
-    height_error = torch.abs(self.cfg.desired_base_height + mean_height_ray - self._robot.data.root_state_w[:, 2])
+    height_error = torch.abs(self.cfg.rewards_cfg.desired_base_height + mean_height_ray - self._robot.data.root_state_w[:, 2])
 
     # terrain orientation
     height_map_resolution = self._pose_height_scanner.cfg.pattern_cfg.resolution
@@ -253,7 +253,7 @@ def _get_privileged_observation(self):
     # Foot height tracking error (per foot, relative to local terrain height; zeroed for failed legs)
     feet_terrain_height = custom_rewards._get_feet_terrain_heights(self)
     foot_error = torch.abs(
-        self.cfg.desired_feet_height + feet_terrain_height - self._robot.data.body_pos_w[:, self._feet_ids_robot, 2]
+        self.cfg.rewards_cfg.desired_feet_height + feet_terrain_height - self._robot.data.body_pos_w[:, self._feet_ids_robot, 2]
     ) * legs_status
 
     # Pose height scanner data

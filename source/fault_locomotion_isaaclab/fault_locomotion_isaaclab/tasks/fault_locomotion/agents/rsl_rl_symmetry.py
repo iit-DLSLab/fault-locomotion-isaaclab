@@ -16,7 +16,7 @@ mini-batch the reflection of every sample about the sagittal (xz) plane of the b
   (one front leg, one rear leg, both rear legs, a lateral pair, a diagonal pair).
 
 The actions are offsets from the default joint positions and are mirrored as the joint positions. With
-``cfg.use_varying_action_space`` the experts with a failure output the actions grouped per leg, working legs first
+``cfg.actions_cfg.use_varying_action_space`` the experts with a failure output the actions grouped per leg, working legs first
 (see :func:`varying_action_source_ids`), so their layout depends on the failed legs of the sample: the actions are
 brought to the joint order, mirrored, and brought to the layout of the mirrored sample. E.g. with FL failed the
 experts output [FR, RL, RR] (+ zero padding), and the mirror is [FL, RR, RL] for FR failed. The failed legs are read
@@ -125,15 +125,15 @@ def _build_proprioceptive_step(env) -> tuple[_MirrorBuilder, int]:
     b.joints(joints)  # joint positions
     b.joints(joints)  # joint velocities
     b.joints(joints)  # last actions, in the joint order also with the varying action space
-    if cfg.use_clock_signal:
+    if cfg.observations_cfg.use_clock_signal:
         b.per_foot(2)  # sin, cos of the phase of each foot
     joint_status_offset = len(b)
     b.joints(joints, signed=False)  # joint status, 1 working 0 failed (the RMA prediction with use_rma)
 
-    if len(b) != cfg.single_observation_space:
+    if len(b) != cfg.observations_cfg.single_observation_space:
         raise ValueError(
             f"The symmetry layout of one observation step has {len(b)} terms, the env has"
-            f" {cfg.single_observation_space}: update agents/rsl_rl_symmetry.py."
+            f" {cfg.observations_cfg.single_observation_space}: update agents/rsl_rl_symmetry.py."
         )
     return b, joint_status_offset
 
@@ -156,9 +156,9 @@ def _build_observation_group(env, group: str) -> _MirrorBuilder:
     cfg = env.cfg
     step, _ = _build_proprioceptive_step(env)
     b = _MirrorBuilder(step.joint_signs)
-    b.extend(step, repeat=cfg.history_length)
+    b.extend(step, repeat=cfg.observations_cfg.history_length)
     if group == "critic":
-        if cfg.use_asymmetric_ppo:
+        if cfg.observations_cfg.use_asymmetric_ppo:
             b.extend(_build_privileged(env))
     elif group != "policy":
         raise KeyError(f"No symmetry layout for the observation group '{group}'.")
@@ -197,14 +197,14 @@ class _SymmetrySpecs:
         actions.joints(list(cfg.desired_joints_order))
         self.actions = self._to_tensors(actions)
 
-        self.use_varying_action_space = getattr(cfg, "use_varying_action_space", False)
+        self.use_varying_action_space = getattr(cfg.actions_cfg, "use_varying_action_space", False)
         if self.use_varying_action_space:
             # varying_action_source_ids and the joint status assume all hips, all thighs, all calves
             joints_order = [f"{leg}_{joint_type}_joint" for joint_type in JOINT_TYPES for leg in FEET_ORDER]
             if list(cfg.desired_joints_order) != joints_order:
                 raise ValueError(f"The varying action space requires desired_joints_order = {joints_order}.")
             step, joint_status_offset = _build_proprioceptive_step(env)
-            start = (cfg.history_length - 1) * len(step) + joint_status_offset
+            start = (cfg.observations_cfg.history_length - 1) * len(step) + joint_status_offset
             self._joint_status = slice(start, start + len(joints_order))
         # Failed legs of the last observations passed to compute_symmetric_states, see there
         self.legs_down: torch.Tensor | None = None

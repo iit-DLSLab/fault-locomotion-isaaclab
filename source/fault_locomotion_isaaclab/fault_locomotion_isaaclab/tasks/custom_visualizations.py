@@ -9,9 +9,9 @@ from .custom_rewards import _compute_edge_map, _get_riser_grid, _has_edge_map
 
 
 def _set_debug_vis_impl(self, debug_vis: bool):
-    show_edge_map = debug_vis and getattr(self.cfg, "visualize_edge_map", False) and _has_edge_map(self)
+    show_edge_map = debug_vis and getattr(self.cfg.rewards_cfg, "visualize_edge_map", False) and _has_edge_map(self)
     if show_edge_map and self._edge_map_visualizer is None:
-        marker_radius = getattr(self.cfg, "edge_map_visualization_dot_radius", 0.015)
+        marker_radius = getattr(self.cfg.rewards_cfg, "edge_map_visualization_dot_radius", 0.015)
         edge_map_marker_cfg = VisualizationMarkersCfg(
             prim_path="/Visuals/EdgeMap",
             markers={
@@ -29,7 +29,7 @@ def _set_debug_vis_impl(self, debug_vis: bool):
     if self._edge_map_visualizer is not None:
         self._edge_map_visualizer.set_visibility(show_edge_map)
 
-    show_swing_zone = debug_vis and getattr(self.cfg, "visualize_feet_edge_swing_zone", False) and _has_edge_map(self)
+    show_swing_zone = debug_vis and getattr(self.cfg.rewards_cfg, "visualize_feet_edge_swing_zone", False) and _has_edge_map(self)
     if show_swing_zone and self._feet_edge_swing_visualizer is None:
         # A swing foot is penalized by feet_edge_swing as soon as its sphere enters one of these cylinders, which
         # surround each riser top cell up to feet_edge_swing_margin in front of the riser face. The cylinder height
@@ -45,7 +45,7 @@ def _set_debug_vis_impl(self, debug_vis: bool):
                     height=1.0,
                     visual_material=sim_utils.PreviewSurfaceCfg(
                         diffuse_color=(1.0, 0.0, 0.0),
-                        opacity=getattr(self.cfg, "feet_edge_swing_visualization_opacity", 0.3),
+                        opacity=getattr(self.cfg.rewards_cfg, "feet_edge_swing_visualization_opacity", 0.3),
                     ),
                 ),
             },
@@ -134,7 +134,7 @@ def _visualize_feet_edge_swing_zone(self):
     valid_riser = riser_top & torch.isfinite(riser_xy).all(dim=1)
 
     # From the floor at the base of the riser up to the height below which feet_edge_swing penalizes the foot bottom
-    zone_top = riser_top_height.reshape(-1) - getattr(self.cfg, "feet_edge_swing_height_margin", 0.01)
+    zone_top = riser_top_height.reshape(-1) - getattr(self.cfg.rewards_cfg, "feet_edge_swing_height_margin", 0.01)
     zone_bottom = riser_base_height.reshape(-1)
 
     # Every grid cell gets a marker so that their number does not change, the cells that are not risers are hidden
@@ -159,7 +159,7 @@ def _visualize_edge_map(self):
         return
 
     translations = translations[valid_hits]
-    translations[:, 2] += getattr(self.cfg, "edge_map_visualization_height_offset", 0.02)
+    translations[:, 2] += getattr(self.cfg.rewards_cfg, "edge_map_visualization_height_offset", 0.02)
     marker_indices = marker_indices[valid_hits]
 
     self._edge_map_visualizer.visualize(translations=translations, marker_indices=marker_indices)
