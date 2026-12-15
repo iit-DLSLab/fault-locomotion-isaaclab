@@ -181,7 +181,7 @@ class ActionsCfg:
     action_filter_alpha = 0.8 # exponential moving average, lower is smoother but adds delay
 
     # if used MoE with varying expert_output_dims, check moe_cfg.py
-    use_varying_action_space = False
+    use_varying_action_space = True
 
     # at every time-step add gaussian noise + bias. The bias is a gaussian sampled at reset
     action_noise_model: NoiseModelWithAdditiveBiasCfg = NoiseModelWithAdditiveBiasCfg(
@@ -404,7 +404,7 @@ class RewardsCfg:
     # Minimum number of feet in stance at the same time: every missing foot is penalized. With 1 only the flight
     # phases (all the feet in the air) are penalized, so it works also with one or two failed legs
     min_feet_in_stance = 1
-    feet_min_stance_contacts_reward_scale = -1.0
+    feet_min_stance_contacts_reward_scale = -0.0
     # [s] air time before a foot counts as lifted
     feet_min_stance_contacts_grace = 0.0
 

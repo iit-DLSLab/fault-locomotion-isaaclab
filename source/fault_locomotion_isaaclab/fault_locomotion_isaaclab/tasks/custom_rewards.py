@@ -260,7 +260,14 @@ def undesired_contacts(self):
         0
     ] > 1.0
 
-    legs_mask_for_undersider_contacts = torch.cat([legs_status, legs_status, legs_status], dim=1)
+    # The contacts of the failed legs are penalized with one leg down and with two lateral (fl_rl, fr_rr) or diagonal
+    # (fl_rr, fr_rl) legs down: otherwise the policy can lean on a failed leg (e.g. on the FL calf) instead of
+    # standing on the healthy ones. They are ignored with both front or both rear legs down
+    front_legs_down = legs_down[:, 0] & legs_down[:, 1] & (num_legs_down == 2)
+    rear_legs_down = legs_down[:, 2] & legs_down[:, 3] & (num_legs_down == 2)
+    penalize_failed_legs = (num_legs_down == 1) | ((num_legs_down == 2) & ~front_legs_down & ~rear_legs_down)
+    legs_mask = torch.where(penalize_failed_legs.unsqueeze(1), torch.ones_like(legs_status), legs_status)
+    legs_mask_for_undersider_contacts = torch.cat([legs_mask, legs_mask, legs_mask], dim=1)
     # Base contacts are ignored only for rl_rr_all_failed (walking on the front legs)
     trunk_mask = (num_legs_down <= 2) & ~(legs_down[:, 2] & legs_down[:, 3])
 

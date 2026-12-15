@@ -50,9 +50,17 @@ class LocomotionPolicyWrapper:
 
         self.RL_FREQ = 1./(config.training_env["sim"]["dt"]*config.training_env["decimation"])  # Hz, frequency of the RL controller
 
+        # Training parameters are grouped in sub-configs (same layout as the env cfg classes)
+        actions_cfg = config.training_env["actions_cfg"]
+        observations_cfg = config.training_env["observations_cfg"]
+        rewards_cfg = config.training_env["rewards_cfg"]
+        rma_cfg = config.training_env.get("rma_cfg") or {}
+        concurrent_state_est_cfg = config.training_env.get("concurrent_state_est_cfg") or {}
+
 
         # RL controller initialization -------------------------------------------------------------
-        self.action_scale = config.training_env["action_scale"]
+        self.action_scale = actions_cfg["action_scale"]
+        self.use_varying_action_space = actions_cfg.get("use_varying_action_space", False)
         self.past_rl_actions = np.zeros(12)
 
         # Max change of the velocity command per second (m/s^2 and rad/s^2), so a step from keyboard or joystick becomes a ramp
@@ -64,36 +72,36 @@ class LocomotionPolicyWrapper:
         self.default_joint_pos_leg = standUp_qpos[7:19]
 
         # Observation space initialization -------------------------------------------------------
-        self.observation_space = config.training_env["single_observation_space"]
+        self.observation_space = observations_cfg["single_observation_space"]
 
-        self.use_clock_signal = config.training_env["use_clock_signal"]
+        self.use_clock_signal = observations_cfg["use_clock_signal"]
 
         # Step frequency ramps linearly with the commanded xy linear velocity norm, from
         # desired_step_freq (at/below step_freq_vel_norm_low) up to desired_step_freq_max
         # (at/above step_freq_vel_norm_high). Falls back to a fixed 1.4 Hz step frequency
         # (no ramp) for policies exported before these fields existed. See compute_control().
-        self.desired_step_freq = config.training_env.get("desired_step_freq", 1.4)
-        self.desired_step_freq_max = config.training_env.get("desired_step_freq_max", self.desired_step_freq)
-        self.step_freq_vel_norm_low = config.training_env.get("step_freq_vel_norm_low", 0.0)
-        self.step_freq_vel_norm_high = config.training_env.get("step_freq_vel_norm_high", 1.0)
+        self.desired_step_freq = rewards_cfg.get("desired_step_freq", 1.4)
+        self.desired_step_freq_max = rewards_cfg.get("desired_step_freq_max", self.desired_step_freq)
+        self.step_freq_vel_norm_low = rewards_cfg.get("step_freq_vel_norm_low", 0.0)
+        self.step_freq_vel_norm_high = rewards_cfg.get("step_freq_vel_norm_high", 1.0)
         self.step_freq = self.desired_step_freq
-        self.duty_factor = config.training_env["desired_duty_factor"]
-        self.phase_offset = np.array(config.training_env["desired_phase_offset"])
+        self.duty_factor = rewards_cfg["desired_duty_factor"]
+        self.phase_offset = np.array(rewards_cfg["desired_phase_offset"])
         self.phase_signal = self.phase_offset.copy()
 
-        self.desired_clip_actions = config.training_env["desired_clip_actions"]
+        self.desired_clip_actions = actions_cfg["desired_clip_actions"]
 
-        self.use_filter_actions = config.training_env["use_filter_actions"]
+        self.use_filter_actions = actions_cfg["use_filter_actions"]
         # Policies exported before action_filter_alpha existed use the old 2-tap filter on the raw actions
-        self.action_filter_alpha = config.training_env.get("action_filter_alpha", None)
+        self.action_filter_alpha = actions_cfg.get("action_filter_alpha", None)
         self.filtered_rl_actions = np.zeros(12)
 
 
-        self.use_observation_history = config.training_env["use_observation_history"]
-        self.history_length = config.training_env["history_length"]
+        self.use_observation_history = observations_cfg["use_observation_history"]
+        self.history_length = observations_cfg["history_length"]
         if(self.use_observation_history):
             self.observation_space = self.observation_space * self.history_length
-        single_observation_space = int(config.training_env["single_observation_space"])
+        single_observation_space = int(observations_cfg["single_observation_space"])
         self._observation_history = np.zeros((self.history_length, single_observation_space), dtype=np.float32)
 
         # vision policies are the ones trained with the perceptive height scanner
@@ -110,15 +118,15 @@ class LocomotionPolicyWrapper:
         # RMA
         if(config.training_env["use_rma"] == True):
             self._rma_network = load_supervised_network(getattr(config, "rma_network_path", config.rma_network))
-            self.rma_history_length = int(config.training_env["rma_history_length"])
-            single_rma_observation_space = int(config.training_env["single_rma_observation_space"])
+            self.rma_history_length = int(rma_cfg["rma_history_length"])
+            single_rma_observation_space = int(rma_cfg["single_rma_observation_space"])
             self._observation_history_rma = np.zeros((self.rma_history_length, single_rma_observation_space), dtype=np.float32)
 
         # Learned State Estimator
         if(config.training_env["base_state_source"] == "concurrent_se"):
             self._concurrent_state_est_network = load_supervised_network(config.concurrent_state_est_network)
-            single_concurrent_state_est_observation_space = int(config.training_env["single_concurrent_state_est_observation_space"])
-            concurrent_state_est_history_length = int(config.training_env.get("concurrent_state_est_history_length", self.history_length))
+            single_concurrent_state_est_observation_space = int(concurrent_state_est_cfg["single_concurrent_state_est_observation_space"])
+            concurrent_state_est_history_length = int(concurrent_state_est_cfg.get("concurrent_state_est_history_length", self.history_length))
             self._observation_history_concurrent_state_est = np.zeros((concurrent_state_est_history_length, single_concurrent_state_est_observation_space), dtype=np.float32)
 
 
@@ -404,7 +412,7 @@ class LocomotionPolicyWrapper:
         obs = obs.reshape(1, -1)
         obs = obs.astype(np.float32)
         rl_action_temp = self.policy.run(None, {'obs': obs})[0][0]
-        if(self.use_explicit_expert and config.training_env["use_varying_action_space"] == True):
+        if(self.use_explicit_expert and self.use_varying_action_space):
             rl_action_temp = self._rearrange_explicit_expert_actions(rl_action_temp)
         rl_action_temp = np.clip(rl_action_temp, -self.desired_clip_actions, self.desired_clip_actions)
         
