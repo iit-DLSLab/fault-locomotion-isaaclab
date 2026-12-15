@@ -10,7 +10,7 @@
 </div>
 
 ## Overview
-An IsaacLab DirectEnv for quadrupedal locomotion under motor failures, with support for multiple quadruped robots, sim-to-sim, and sim-to-real pipelines.
+An IsaacLab manager-based env (ManagerBasedRLEnv) for quadrupedal locomotion under motor failures, with support for multiple quadruped robots, sim-to-sim, and sim-to-real pipelines.
 
 
 Features:
@@ -31,7 +31,7 @@ A list of robots and environments available are described below:
 
 | Robot Model         | Environment Name Pattern                                   |
 |---------------------|------------------------------------------------------------|
-| [Go2](./robot_model/go2/), [Pegasus](./robot_model/pegasus/) | FaultLocomotion-**RobotModel**-Flat-Blind <br> FaultLocomotion-**RobotModel**-Rough-Blind <br> FaultLocomotion-**RobotModel**-Rough-Vision |
+| [Go2](./robot_model/go2/), [Pegasus](./robot_model/pegasus/) | FaultLocomotion-**RobotModel**-Flat <br> FaultLocomotion-**RobotModel**-Rough-Blind <br> FaultLocomotion-**RobotModel**-Rough-Vision |
 
 
 

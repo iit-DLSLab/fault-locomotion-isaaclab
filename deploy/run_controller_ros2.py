@@ -151,7 +151,7 @@ class Basic_Locomotion_DLS_Isaaclab_Node(Node):
         self.heightmap = None
         self._last_heightmap_warning_time = 0.0
         if self.locomotion_policy.use_vision:
-            pattern_cfg = config.training_env["perceptive_height_scanner"]["pattern_cfg"]
+            pattern_cfg = config.height_scanner["pattern_cfg"]
             resolution_heightmap = pattern_cfg["resolution"]
             num_rows_heightmap = round(pattern_cfg["size"][0] / resolution_heightmap) + 1
             num_cols_heightmap = round(pattern_cfg["size"][1] / resolution_heightmap) + 1
@@ -293,7 +293,7 @@ class Basic_Locomotion_DLS_Isaaclab_Node(Node):
         
 
         # Safety check to not do anything until a first base and blind state are received
-        if(config.training_env["base_state_source"] != "ground_truth"):
+        if(config.use_imu):
             if(self.first_message_imu_arrived==False or self.first_message_joints_arrived==False):
                 return
         else:
@@ -311,7 +311,7 @@ class Basic_Locomotion_DLS_Isaaclab_Node(Node):
         self.mjData.qpos[0:3] = copy.deepcopy(self.position)
         self.mjData.qvel[0:3] = copy.deepcopy(self.linear_velocity)
 
-        if(config.training_env["base_state_source"] != "ground_truth"):
+        if(config.use_imu):
             self.mjData.qpos[3:7] = copy.deepcopy(self.imu_orientation)
             self.mjData.qvel[3:6] = copy.deepcopy(self.imu_angular_velocity)
         else:

@@ -90,6 +90,7 @@ from isaaclab_tasks.utils import resolve_task_config
 from morphosymm_rsl_rl.runners.symm_on_policy_runner import SymmOnPolicyRunner
 # Import extensions to set up environment tasks
 import fault_locomotion_isaaclab.tasks  # noqa: F401
+from fault_locomotion_isaaclab.tasks.fault_locomotion_manager.agents import morphosymm_cfg
 
 
 FAILURE_MODE_LABELS = {
@@ -292,6 +293,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # override configurations with non-hydra CLI arguments
     agent_cfg: RslRlBaseRunnerCfg = cli_args.update_rsl_rl_cfg(agent_cfg, args_cli)
     agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, metadata.version("rsl-rl-lib"))
+    # Observation and action layout of the equivariant networks, built from the env cfg
+    agent_cfg.morphologycal_symmetries_cfg = morphosymm_cfg.build_morphologycal_symmetries_cfg(
+        env_cfg, agent_cfg.morphologycal_symmetries_cfg
+    )
     env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else env_cfg.scene.num_envs
 
     # set the environment seed

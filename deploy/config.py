@@ -33,14 +33,23 @@ else:
     raise ValueError(f"Robot {robot} not supported")
 
 # ----------------------------------------------------------------------------------------------------------------
-policy_folder_path = dir_path + "/../tested_policies/" + robot + "/moe_blind"
+# TODO: a manager-based training run (FaultLocomotion-<Robot>-...). The runs of the old direct env (e.g.
+# logs/rsl_rl/rough_direct/...) are not supported: their env.yaml has a different layout
+policy_folder_path = dir_path + "/../logs/rsl_rl/<experiment_name>/<run>"
+
 concurrent_state_est_network = policy_folder_path + "/exported/concurrent_state_estimator.pth"
 rma_network = policy_folder_path + "/exported/rma.pth"
 
-# Load specific training parameters
-import yaml 
+# Load specific training parameters (env.yaml of a manager-based training run, tasks/fault_locomotion_manager)
+import yaml
 with open(policy_folder_path + "/params/env.yaml", "r") as file:
     training_env = yaml.unsafe_load(file)
-with open(policy_folder_path + "/params/agent.yaml", "r") as file:
-    training_agent = yaml.unsafe_load(file)
+
+# Settings derived from the observation terms of the policy
+_policy_obs = training_env["observations"]["policy"]
+# base angular velocity and gravity from the IMU (imu_ang_vel, pva_projected_gravity) or from the ground truth
+use_imu = str(_policy_obs["base_ang_vel"]["func"]).endswith(":imu_ang_vel")
+# vision policies observe the height map of a ray caster of the scene (the perceptive height scanner)
+use_vision = _policy_obs.get("height_map") is not None
+height_scanner = training_env["scene"][_policy_obs["height_map"]["params"]["sensor_name"]] if use_vision else None
 

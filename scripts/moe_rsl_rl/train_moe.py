@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Script to train RL agent with RSL-RL."""
+"""Script to train RL agent with moe-rsl-rl."""
 
 """Parse command-line arguments first."""
 
@@ -79,13 +79,13 @@ import time
 import torch
 from datetime import datetime
 
-from rsl_rl.runners import DistillationRunner, OnPolicyRunner
-from moe_rsl_rl.runners.moe_on_policy_runner import MoEOnPolicyRunner
+from moe_rsl_rl.runners import MoEOnPolicyRunner
 
 from isaaclab.envs import (
     DirectMARLEnv,
     DirectMARLEnvCfg,
     DirectRLEnvCfg,
+    ManagerBasedRLEnv,
     ManagerBasedRLEnvCfg,
     multi_agent_to_single_agent,
 )
@@ -109,6 +109,21 @@ torch.backends.cuda.matmul.allow_tf32 = True
 torch.backends.cudnn.allow_tf32 = True
 torch.backends.cudnn.deterministic = False
 torch.backends.cudnn.benchmark = False
+
+
+class PublishRewardTerms(gym.Wrapper):
+    """Publishes the reward of each term in extras["reward_terms"], for the reward
+    decomposition of moe-rsl-rl. The manager-based env keeps them in its reward manager, already multiplied by the
+    term weight: times step_dt they are the terms of the reward returned by step (they sum up to it)."""
+
+    def step(self, action):
+        obs, reward, terminated, truncated, extras = self.env.step(action)
+        env = self.env.unwrapped
+        step_reward = env.reward_manager._step_reward
+        extras["reward_terms"] = {
+            name: step_reward[:, i] * env.step_dt for i, name in enumerate(env.reward_manager.active_terms)
+        }
+        return obs, reward, terminated, truncated, extras
 
 
 def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agent_cfg: RslRlBaseRunnerCfg):
@@ -170,6 +185,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
 
+    # extras["reward_terms"] for the reward decomposition
+    if isinstance(env.unwrapped, ManagerBasedRLEnv):
+        env = PublishRewardTerms(env)
+
     # convert to single-agent instance if required by the RL algorithm
     if isinstance(env.unwrapped, DirectMARLEnv):
         env = multi_agent_to_single_agent(env)
@@ -195,9 +214,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # wrap around environment for rsl-rl
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 
-    # create runner from moe-rsl-rl
+    # create runner from moe-rsl-rl (mixture of expert and/or multi-critic, from moe_cfg)
     runner = MoEOnPolicyRunner(env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device)
-    
     # write git state to logs
     runner.add_git_repo_to_log(__file__)
     # load the checkpoint
