@@ -91,7 +91,7 @@ moe_cfg = MoECfg(
     decomposition = "state",  # "state", "reward" or "state+reward"
     state_decomposition_cfg = StateDecompositionCfg(
         who = "actor+critic",
-        num_experts = 4,
+        num_experts = 3,
         gate_hidden_dims = [128],
         top_k = None,
         use_gate_loss = False,
@@ -99,7 +99,7 @@ moe_cfg = MoECfg(
         use_explicit_expert = True,
         use_shared_layers = "backbone",
         use_pcgrad = True,
-        expert_output_dims = [12, 9, 9, 6], # all fine, front, rear, rl_rr, lateral, diagonal
+        expert_output_dims = [12, 9, 9], # all fine, front, rear, rl_rr, lateral, diagonal
     ),
     # Used with decomposition = "reward" or "state+reward": one critic for the feet rewards, one for everything else
     reward_decomposition_cfg = RewardDecompositionCfg(

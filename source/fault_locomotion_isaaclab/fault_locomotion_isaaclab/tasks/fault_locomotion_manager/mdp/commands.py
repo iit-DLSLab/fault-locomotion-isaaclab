@@ -30,7 +30,7 @@ import isaaclab.utils.math as math_utils
 from isaaclab.managers import CommandTerm, CommandTermCfg
 from isaaclab.utils import configclass
 
-from .utils import JOINT_TYPES, LEGS, resolve_env_ids, t
+from .utils import JOINT_TYPES, LEGS, max_episode_lengths, resolve_env_ids, t
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -141,7 +141,8 @@ class LocomotionVelocityCommand(CommandTerm):
         if reset_ids is not None:
             episode_length = episode_length.clone()
             episode_length[reset_ids] = 0
-        max_episode_length = self._env.max_episode_length
+        # Length of the current episode of each env (random, see terminations.random_length_time_out)
+        max_episode_length = max_episode_lengths(self._env)
 
         # Change direction while moving, stop, move again
         resample_1 = episode_length == max_episode_length - self.cfg.resample_steps[0]
@@ -363,7 +364,7 @@ class JointFailureCommand(CommandTerm):
     def steps_since_failure_onset(self) -> torch.Tensor:
         """Steps since the failure injected while walking (0 at the injection), -1 for the envs without one."""
         injected = (self.failure_type == 0) & ~self.per_leg_joint_status.flatten(1).bool().all(dim=1)
-        steps = self._env.episode_length_buf - (self._env.max_episode_length - self.cfg.onset_steps_before_time_out)
+        steps = self._env.episode_length_buf - (max_episode_lengths(self._env) - self.cfg.onset_steps_before_time_out)
         return torch.where(injected & (steps >= 0), steps, torch.full_like(steps, -1))
 
     def apply_failures(self, env_ids: torch.Tensor, failure_type: torch.Tensor):
@@ -400,7 +401,7 @@ class JointFailureCommand(CommandTerm):
         """Failure while walking: the healthy envs get one of the active failure types (all fine excluded). The failure
         type of the env is not changed: it is restored at the next reset, so the distribution of the failures does not
         drift away from the weights over the episodes."""
-        onset = self._env.episode_length_buf == self._env.max_episode_length - self.cfg.onset_steps_before_time_out
+        onset = self._env.episode_length_buf == max_episode_lengths(self._env) - self.cfg.onset_steps_before_time_out
         healthy_ids = torch.nonzero(onset & (self.failure_type == 0), as_tuple=False).squeeze(-1)
         if healthy_ids.numel() == 0:
             return

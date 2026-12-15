@@ -40,14 +40,31 @@ def resolve_env_ids(env: ManagerBasedRLEnv, env_ids) -> torch.Tensor:
     return env_ids.to(device=env.device, dtype=torch.long)
 
 
+def max_episode_lengths(env: ManagerBasedRLEnv) -> torch.Tensor | int:
+    """Length [steps] of the current episode of each env: the random one of the time out term
+    (terminations.random_length_time_out), or env.max_episode_length with a fixed length."""
+    manager = getattr(env, "termination_manager", None)
+    if manager is not None and "time_out" in manager.active_terms:
+        lengths = getattr(manager.get_term_cfg("time_out").func, "max_episode_lengths", None)
+        if lengths is not None:
+            return lengths
+    return env.max_episode_length
+
+
 def is_moving(env: ManagerBasedRLEnv, command_name: str = "base_velocity") -> torch.Tensor:
     """True where the robot is commanded to move."""
     return torch.norm(env.command_manager.get_command(command_name)[:, :3], dim=1) > 0.01
 
 
 def feet_contacts(contact_sensor, body_ids, threshold: float = 1.0) -> torch.Tensor:
-    """Contact of each foot over the sensor history (max of the force norms above the threshold)."""
-    forces = t(contact_sensor.data.net_forces_w_history)[:, :, body_ids, :]
+    """Contact of each foot over the sensor history (max of the force norms above the threshold).
+
+    With a sensor filtered on some objects (e.g. the ground) only the contacts with them count, otherwise the net force
+    (all the contacts, self-collisions included)."""
+    if contact_sensor.data.force_matrix_w_history is not None:
+        forces = t(contact_sensor.data.force_matrix_w_history)[:, :, body_ids].sum(dim=3)
+    else:
+        forces = t(contact_sensor.data.net_forces_w_history)[:, :, body_ids, :]
     return forces.norm(dim=-1).max(dim=1)[0] > threshold
 
 

@@ -90,6 +90,12 @@ class SceneCfg(InteractiveSceneCfg):
         history_length=3,
         track_air_time=True,
     )
+    # contacts with the ground only (no self-collisions), used for the terminations
+    ground_contact_forces = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/.*",
+        filter_shape_prim_expr=["/World/ground/.*"],
+        history_length=3,
+    )
     # IMU on the base (for now we can't use the sites of the xml) and the ideal projected gravity in its frame
     imu = ImuCfg(
         prim_path="{ENV_REGEX_NS}/Robot/Geometry/base",
@@ -675,16 +681,20 @@ class RewardsCfg:
 
 @configclass
 class TerminationsCfg:
+    # time out at a random episode length in [min_episode_length_s, episode_length_s], to spread the resets in time
+    # (see mdp/terminations.py). min_episode_length_s leaves room for the episode schedule of the commands
     time_out = DoneTerm(
-        func=mdp.time_out_before_max_length,
+        func=mdp.random_length_time_out,
+        params={"min_episode_length_s": 12.0},
         time_out=True,
     )
-    # base and hips contacts (with two failed legs, the hips of the working legs; see mdp/terminations.py)
+    # base and hips contacts with the ground (with two failed legs, the hips of the working legs; see
+    # mdp/terminations.py). Self-collisions don't terminate the episode.
     base_contact = DoneTerm(
         func=mdp.illegal_contact_with_failures,
         params={
-            "base_cfg": SceneEntityCfg("contact_forces", body_names="base"),
-            "hips_cfg": SceneEntityCfg("contact_forces", body_names=HIPS, preserve_order=True),
+            "base_cfg": SceneEntityCfg("ground_contact_forces", body_names="base"),
+            "hips_cfg": SceneEntityCfg("ground_contact_forces", body_names=HIPS, preserve_order=True),
             "threshold": 1.0,
         },
     )
